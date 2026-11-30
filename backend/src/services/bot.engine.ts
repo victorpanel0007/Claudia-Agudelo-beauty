@@ -196,6 +196,20 @@ async function getAvailableSlots(fecha: Date, duracion: number, espId?: string):
     .eq('fecha', fechaStr)
   const espsBloqueadas = new Set((diasBloqueados ?? []).map((d: Record<string, unknown>) => d.especialista_id as string))
 
+  // ── Cargar fechas especiales para esta fecha ───────────────────────────
+  const { data: fechasEspeciales } = await sb
+    .from('fechas_especiales_especialista')
+    .select('especialista_id, trabaja, hora_inicio, hora_fin')
+    .eq('fecha', fechaStr)
+  const fechasEspecialesMap = new Map<string, { trabaja: boolean; hora_inicio?: string; hora_fin?: string }>()
+  for (const fe of fechasEspeciales ?? []) {
+    fechasEspecialesMap.set(fe.especialista_id as string, {
+      trabaja:     fe.trabaja as boolean,
+      hora_inicio: fe.hora_inicio as string | undefined,
+      hora_fin:    fe.hora_fin    as string | undefined,
+    })
+  }
+
   // ── Cargar horarios específicos por día para todas las especialistas ──────
   const { data: horariosEspecificos } = await sb
     .from('horarios_especialista')
@@ -212,28 +226,44 @@ async function getAvailableSlots(fecha: Date, duracion: number, espId?: string):
   }
 
   for (const esp of espsFiltradas) {
-    // ── 1. Verificar día bloqueado específicamente ────────────────────────
-    if (espsBloqueadas.has(esp.id as string)) {
-      webhookLog.debug({ esp: esp.nombre, fechaStr }, '[Bot] Día bloqueado para especialista')
-      continue
+    // ── 1. Fecha especial tiene prioridad sobre todo ───────────────────────
+    const fechaEspecial = fechasEspecialesMap.get(esp.id as string)
+
+    if (fechaEspecial) {
+      if (!fechaEspecial.trabaja) {
+        webhookLog.debug({ esp: esp.nombre, fechaStr }, '[Bot] Fecha especial: no trabaja')
+        continue
+      }
+      // trabaja=true: ignorar bloqueos, continuar con horario especial
+    } else {
+      // Sin fecha especial: verificar día bloqueado
+      if (espsBloqueadas.has(esp.id as string)) {
+        webhookLog.debug({ esp: esp.nombre, fechaStr }, '[Bot] Día bloqueado para especialista')
+        continue
+      }
     }
 
-    // ── 2. Determinar horario: específico del día o global como fallback ──
+    // ── 2. Determinar horario ─────────────────────────────────────────────
     const horarioEspecifico = horariosMap.get(esp.id as string)?.get(diaSemana)
 
     let inicio: string
     let fin: string
 
-    if (horarioEspecifico && horarioEspecifico.activo) {
-      // Usar horario específico del día
+    if (fechaEspecial && fechaEspecial.trabaja && fechaEspecial.hora_inicio && fechaEspecial.hora_fin) {
+      // Fecha especial con horario propio
+      inicio = fechaEspecial.hora_inicio.slice(0, 5)
+      fin    = fechaEspecial.hora_fin.slice(0, 5)
+    } else if (fechaEspecial && fechaEspecial.trabaja) {
+      // Fecha especial sin horario → horario global
+      inicio = (esp.horario_inicio as string) ?? '09:00'
+      fin    = (esp.horario_fin    as string) ?? '19:00'
+    } else if (horarioEspecifico && horarioEspecifico.activo) {
       inicio = horarioEspecifico.inicio
-      fin = horarioEspecifico.fin
+      fin    = horarioEspecifico.fin
     } else if (horarioEspecifico && !horarioEspecifico.activo) {
-      // Día desactivado explícitamente para esta especialista
       webhookLog.debug({ esp: esp.nombre, fechaStr, diaSemana }, '[Bot] Día desactivado en horario específico')
       continue
     } else {
-      // Fallback: usar horario global y verificar dias_laborales
       const diasLaborales = (esp.dias_laborales as number[] | null) ?? [1, 2, 3, 4, 5, 6]
       if (!diasLaborales.includes(diaSemana)) {
         webhookLog.debug({ esp: esp.nombre, fechaStr, diaSemana, diasLaborales }, '[Bot] Día no laboral para especialista')
