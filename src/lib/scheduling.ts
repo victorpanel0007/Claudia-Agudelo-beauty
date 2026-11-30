@@ -111,14 +111,17 @@ export async function getAvailableSlots(
   const slots: AvailableSlot[] = []
 
   for (const esp of especialistas) {
-    // ── Verificar si esta fecha está bloqueada específicamente ────────────
-    if (especialistasBloqueados.has(esp.id)) continue
-
     // ── Verificar si hay fecha especial para este día ─────────────────────
     const fechaEspecial = fechasEspecialesMap.get(esp.id)
-    if (fechaEspecial) {
-      // No trabaja ese día aunque sea su día laboral habitual
-      if (!fechaEspecial.trabaja) continue
+
+    // Fecha especial con trabaja=true sobreescribe cualquier bloqueo
+    if (fechaEspecial && fechaEspecial.trabaja) {
+      // Continúa — se usará el horario especial más abajo
+    } else {
+      // Sin fecha especial: verificar si está bloqueada
+      if (especialistasBloqueados.has(esp.id)) continue
+      // Fecha especial con trabaja=false: no trabaja ese día
+      if (fechaEspecial && !fechaEspecial.trabaja) continue
     }
 
     // ── Obtener día de la semana (0=Dom, 1=Lun ... 6=Sáb) ─────────────────
