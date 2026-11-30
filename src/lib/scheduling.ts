@@ -74,6 +74,22 @@ export async function getAvailableSlots(
     (diasBloqueados || []).map(d => d.especialista_id as string)
   )
 
+  // ── Obtener fechas especiales que coincidan con esta fecha ─────────────
+  const { data: fechasEspeciales } = await supabase
+    .from('fechas_especiales_especialista')
+    .select('especialista_id, trabaja, hora_inicio, hora_fin')
+    .eq('fecha', fechaStr)
+
+  // Mapear especialista_id → fecha especial
+  const fechasEspecialesMap = new Map<string, { trabaja: boolean; hora_inicio?: string; hora_fin?: string }>()
+  for (const fe of fechasEspeciales || []) {
+    fechasEspecialesMap.set(fe.especialista_id as string, {
+      trabaja:     fe.trabaja as boolean,
+      hora_inicio: fe.hora_inicio as string | undefined,
+      hora_fin:    fe.hora_fin as string | undefined,
+    })
+  }
+
   // ── Obtener horarios específicos por día (si existen) ──────────────────
   const { data: horariosEspecificos } = await supabase
     .from('horarios_especialista')
@@ -98,6 +114,13 @@ export async function getAvailableSlots(
     // ── Verificar si esta fecha está bloqueada específicamente ────────────
     if (especialistasBloqueados.has(esp.id)) continue
 
+    // ── Verificar si hay fecha especial para este día ─────────────────────
+    const fechaEspecial = fechasEspecialesMap.get(esp.id)
+    if (fechaEspecial) {
+      // No trabaja ese día aunque sea su día laboral habitual
+      if (!fechaEspecial.trabaja) continue
+    }
+
     // ── Obtener día de la semana (0=Dom, 1=Lun ... 6=Sáb) ─────────────────
     const dayOfWeek = new Date(`${fechaStr}T12:00:00-05:00`).getDay()
 
@@ -106,25 +129,26 @@ export async function getAvailableSlots(
 
     let startH: number, startM: number, endH: number, endM: number
 
-    if (horarioEspecifico && horarioEspecifico.activo) {
-      // Usar horario específico del día
+    // Prioridad: 1) Fecha especial con horario diferente
+    //            2) Horario específico del día de la semana
+    //            3) Horario global de la especialista
+    if (fechaEspecial && fechaEspecial.trabaja && fechaEspecial.hora_inicio && fechaEspecial.hora_fin) {
+      const [sh, sm] = fechaEspecial.hora_inicio.slice(0, 5).split(':').map(Number)
+      const [eh, em] = fechaEspecial.hora_fin.slice(0, 5).split(':').map(Number)
+      startH = sh; startM = sm; endH = eh; endM = em
+    } else if (horarioEspecifico && horarioEspecifico.activo) {
       const [sh, sm] = horarioEspecifico.inicio.split(':').map(Number)
       const [eh, em] = horarioEspecifico.fin.split(':').map(Number)
       startH = sh; startM = sm; endH = eh; endM = em
     } else if (horarioEspecifico && !horarioEspecifico.activo) {
-      // Día desactivado específicamente → no trabajar este día
       continue
     } else {
-      // Fallback: usar horario global y verificar dias_laborales
       const diasLaborales: number[] = esp.dias_laborales || [1, 2, 3, 4, 5, 6]
       if (!diasLaborales.includes(dayOfWeek)) continue
-
       const [sh, sm] = (esp.horario_inicio || '09:00').split(':').map(Number)
       const [eh, em] = (esp.horario_fin || '19:00').split(':').map(Number)
       startH = sh; startM = sm; endH = eh; endM = em
     }
-
-    // ── Construir límites del día laboral ────────────────────────────────
     const workStart = new Date(
       `${fechaStr}T${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}:00-05:00`
     )
