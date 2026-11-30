@@ -136,8 +136,14 @@ export async function getAvailableSlots(
     //            2) Horario específico del día de la semana
     //            3) Horario global de la especialista
     if (fechaEspecial && fechaEspecial.trabaja && fechaEspecial.hora_inicio && fechaEspecial.hora_fin) {
+      // Fecha especial con horario propio — ignora todo lo demás
       const [sh, sm] = fechaEspecial.hora_inicio.slice(0, 5).split(':').map(Number)
       const [eh, em] = fechaEspecial.hora_fin.slice(0, 5).split(':').map(Number)
+      startH = sh; startM = sm; endH = eh; endM = em
+    } else if (fechaEspecial && fechaEspecial.trabaja) {
+      // Fecha especial sin horario propio → usa horario global como fallback
+      const [sh, sm] = (esp.horario_inicio || '09:00').split(':').map(Number)
+      const [eh, em] = (esp.horario_fin || '19:00').split(':').map(Number)
       startH = sh; startM = sm; endH = eh; endM = em
     } else if (horarioEspecifico && horarioEspecifico.activo) {
       const [sh, sm] = horarioEspecifico.inicio.split(':').map(Number)
@@ -146,6 +152,7 @@ export async function getAvailableSlots(
     } else if (horarioEspecifico && !horarioEspecifico.activo) {
       continue
     } else {
+      // Sin fecha especial ni horario específico → verificar días laborales globales
       const diasLaborales: number[] = esp.dias_laborales || [1, 2, 3, 4, 5, 6]
       if (!diasLaborales.includes(dayOfWeek)) continue
       const [sh, sm] = (esp.horario_inicio || '09:00').split(':').map(Number)
