@@ -73,12 +73,41 @@ const DIAS = [
   { num: 6, label: 'Sábado',     short: 'S' },
 ]
 
-const TIME_OPTIONS = Array.from({ length: 33 }, (_, i) => {
-  const totalMins = 360 + i * 30
+// Genera opciones de tiempo de 5:00 AM a 11:00 PM en pasos de 30 min
+const TIME_OPTIONS = Array.from({ length: 37 }, (_, i) => {
+  const totalMins = 300 + i * 30
   const h = Math.floor(totalMins / 60).toString().padStart(2, '0')
   const m = (totalMins % 60).toString().padStart(2, '0')
   return `${h}:${m}`
 })
+
+// Normaliza cualquier formato de hora a HH:MM exacto que exista en TIME_OPTIONS
+function normalizarHora(t: string): string {
+  if (!t) return '09:00'
+  // Limpiar y tomar solo HH:MM
+  const hhmm = t.trim().slice(0, 5)
+  // Verificar coincidencia exacta
+  if (TIME_OPTIONS.includes(hhmm)) return hhmm
+  // Redondear al slot de 30 min más cercano
+  const parts = hhmm.split(':')
+  const h = parseInt(parts[0]) || 0
+  const m = parseInt(parts[1]) || 0
+  const mins = h * 60 + m
+  const redondeado = Math.round(mins / 30) * 30
+  const rh = Math.floor(redondeado / 60).toString().padStart(2, '0')
+  const rm = (redondeado % 60).toString().padStart(2, '0')
+  const resultado = `${rh}:${rm}`
+  if (TIME_OPTIONS.includes(resultado)) return resultado
+  // Si sigue sin coincidir, buscar la opción más cercana
+  let closest = TIME_OPTIONS[0]
+  let minDiff = Infinity
+  for (const opt of TIME_OPTIONS) {
+    const [oh, om] = opt.split(':').map(Number)
+    const diff = Math.abs((oh * 60 + om) - mins)
+    if (diff < minDiff) { minDiff = diff; closest = opt }
+  }
+  return closest
+}
 
 function fmt12(t: string): string {
   const [h, m] = t.split(':')
@@ -201,10 +230,18 @@ function ModalHorario({
       supabase.from('dias_bloqueados_especialista').select('*').eq('especialista_id', especialista.id).order('fecha'),
       supabase.from('fechas_especiales_especialista').select('*').eq('especialista_id', especialista.id).order('fecha'),
     ])
-    setHorariosPorDia((h || []) as HorarioDia[])
-    setDescansos((d || []) as Descanso[])
+    // Normalizar HH:MM:SS → HH:MM y ajustar al slot más cercano
+    console.log('Horarios RAW de Supabase:', JSON.stringify(h))
+    const horariosNorm = ((h || []) as HorarioDia[]).map(x => {
+      const ni = normalizarHora(x.hora_inicio)
+      const nf = normalizarHora(x.hora_fin)
+      console.log(`Día ${x.dia_semana}: ${x.hora_inicio} → ${ni} | ${x.hora_fin} → ${nf}`)
+      return { ...x, hora_inicio: ni, hora_fin: nf }
+    })
+    setHorariosPorDia(horariosNorm)
+    setDescansos(((d || []) as Descanso[]).map(x => ({ ...x, hora_inicio: normalizarHora(x.hora_inicio), hora_fin: normalizarHora(x.hora_fin) })))
     setDiasBloqueados((db || []) as DiaBloqueado[])
-    setFechasEspeciales((fe || []) as FechaEspecial[])
+    setFechasEspeciales(((fe || []) as FechaEspecial[]).map(x => ({ ...x, hora_inicio: x.hora_inicio ? normalizarHora(x.hora_inicio) : undefined, hora_fin: x.hora_fin ? normalizarHora(x.hora_fin) : undefined })))
   }, [especialista, supabase])
 
   useEffect(() => {
@@ -702,8 +739,8 @@ function ModalEspecialista({
     if (editando) {
       setForm({
         nombre: editando.nombre,
-        horario_inicio: editando.horario_inicio || '09:00',
-        horario_fin: editando.horario_fin || '19:00',
+        horario_inicio: normalizarHora(editando.horario_inicio || '09:00'),
+        horario_fin: normalizarHora(editando.horario_fin || '19:00'),
         activo: editando.activo,
         whatsapp: editando.whatsapp || '',
         notificaciones: editando.notificaciones !== false,
